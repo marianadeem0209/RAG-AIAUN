@@ -3,7 +3,7 @@
 import os
 from typing import Optional
 
-from transformers import AutoModelForSeq2SeqLM, AutoTokenizer, pipeline
+from transformers import AutoModelForSeq2SeqLM, AutoTokenizer, GenerationConfig
 
 from src.pdf_extractor import get_all_figure_info
 from src.vector_store import query_vector_store
@@ -34,19 +34,13 @@ class RAGPipeline:
         return self._generator
 
     def _create_local_generator(self):
-        """Create a local HuggingFace pipeline for generation."""
+        """Create a local HuggingFace model for generation."""
         print(f"Loading local model: {self.model_name}...")
         tokenizer = AutoTokenizer.from_pretrained(self.model_name)
         model = AutoModelForSeq2SeqLM.from_pretrained(self.model_name)
-        gen_pipeline = pipeline(
-            "text2text-generation",
-            model=model,
-            tokenizer=tokenizer,
-            max_new_tokens=512,
-            do_sample=False,
-        )
+        gen_config = GenerationConfig(max_new_tokens=512, do_sample=False)
         print("Model loaded successfully.")
-        return gen_pipeline
+        return {"model": model, "tokenizer": tokenizer, "gen_config": gen_config}
 
     def _create_openai_generator(self):
         """Create an OpenAI-based generator."""
@@ -140,8 +134,12 @@ class RAGPipeline:
             response = generator.invoke(prompt)
             return response.strip()
 
-        result = generator(prompt)
-        return result[0]["generated_text"].strip()
+        model = generator["model"]
+        tokenizer = generator["tokenizer"]
+        gen_config = generator["gen_config"]
+        inputs = tokenizer(prompt, return_tensors="pt", truncation=True, max_length=512)
+        outputs = model.generate(**inputs, generation_config=gen_config)
+        return tokenizer.decode(outputs[0], skip_special_tokens=True).strip()
 
     def query(self, question: str, n_results: int = 5):
         """Full RAG pipeline: retrieve context, check figures, generate answer."""
